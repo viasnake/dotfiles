@@ -1,0 +1,356 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Unified authentication entrypoint for SSH (via Bitwarden CLI), GitHub, Codex, and OpenCode.
+
+AUTH_BW_UNLOCKED=0
+
+cleanup() {
+  if [[ "$AUTH_BW_UNLOCKED" -eq 1 ]]; then
+    bw lock >/dev/null 2>&1 || true
+    unset BW_SESSION
+    AUTH_BW_UNLOCKED=0
+  fi
+}
+
+usage() {
+  cat <<'EOF'
+Usage: auth [command] [args...]
+
+Commands:
+  (none)     Load SSH keys from Bitwarden if none are loaded, then show status
+  status     Show auth status for ssh, bitwarden, gh, codex, and opencode
+  ssh        Load SSH keys from Bitwarden into ssh-agent
+             Options: [-t <lifetime>] [-a|--all] [--no-sync] [name-or-id ...]
+  lock       Clear SSH keys from ssh-agent and lock Bitwarden
+  bw         Log in to Bitwarden CLI without printing BW_SESSION
+  gh         Log in to GitHub CLI
+  codex      Log in to Codex
+  opencode   Log in to OpenCode
+EOF
+}
+
+log_info() {
+  printf 'auth: %s\n' "$*" >&2
+}
+
+log_error() {
+  printf 'auth: %s\n' "$*" >&2
+}
+
+require_command() {
+  local cmd
+  for cmd in "$@"; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+      log_error "Required command not found: $cmd"
+      return 1
+    fi
+  done
+}
+
+ssh_agent_state() {
+  local sock="${SSH_AUTH_SOCK:-$HOME/.ssh/agent.sock}" status=0
+  SSH_AUTH_SOCK="$sock" ssh-add -l >/dev/null 2>&1 || status=$?
+  printf '%s\n' "$status"
+}
+
+ensure_ssh_agent() {
+  local had_sock=1 status=0
+  if [[ -z "${SSH_AUTH_SOCK:-}" ]]; then
+    had_sock=0
+    SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
+    export SSH_AUTH_SOCK
+  fi
+  ssh-add -l >/dev/null 2>&1 || status=$?
+  if [[ "$status" -eq 2 ]]; then
+    if [[ "$SSH_AUTH_SOCK" == "$HOME/.ssh/agent.sock" ]]; then
+      mkdir -p "$HOME/.ssh"
+      chmod 700 "$HOME/.ssh"
+      rm -f "$SSH_AUTH_SOCK"
+      ssh-agent -a "$SSH_AUTH_SOCK" >/dev/null
+    else
+      log_error "Cannot connect to SSH_AUTH_SOCK: $SSH_AUTH_SOCK"
+      return 1
+    fi
+  fi
+  if [[ "$had_sock" -eq 0 ]]; then
+    log_info 'SSH_AUTH_SOCK is not set in this shell; run: source ~/.config/shell/env.sh'
+  fi
+}
+
+sanitize_filename() {
+  printf '%s' "$1" | tr ' /:' '___' | tr -cd 'A-Za-z0-9._-'
+}
+
+load_ssh_item() {
+  local item_json="$1" lifetime="$2"
+  local name private_key public_key pub_name pub_path
+
+  name="$(printf '%s' "$item_json" | jq -r '.name')"
+  private_key="$(printf '%s' "$item_json" | jq -r '.sshKey.privateKey // empty')"
+  public_key="$(printf '%s' "$item_json" | jq -r '.sshKey.publicKey // empty')"
+
+  if [[ -z "$private_key" ]]; then
+    log_error "Item has no SSH private key: $name"
+    return 1
+  fi
+
+  # Feed via stdin so the private key never touches disk or terminal output.
+  printf '%s\n' "$private_key" | ssh-add -t "$lifetime" -
+  log_info "loaded SSH key: $name (lifetime: $lifetime)"
+
+  if [[ -n "$public_key" ]]; then
+    pub_name="$(sanitize_filename "$name")"
+    if [[ -n "$pub_name" ]]; then
+      mkdir -p "$HOME/.ssh"
+      chmod 700 "$HOME/.ssh"
+      pub_path="$HOME/.ssh/${pub_name}.pub"
+      if [[ ! -f "$pub_path" ]] || ! cmp -s <(printf '%s\n' "$public_key") "$pub_path"; then
+        printf '%s\n' "$public_key" > "$pub_path"
+        chmod 644 "$pub_path"
+        log_info "synced public key: $pub_path"
+      fi
+    fi
+  fi
+}
+
+cmd_bw() {
+  require_command bw
+  # Suppress BW_SESSION from terminal output (and termlog), then lock immediately.
+  bw login --raw "$@" >/dev/null
+  bw lock >/dev/null 2>&1 || true
+  log_info 'Bitwarden logged in (vault locked).'
+}
+
+cmd_ssh() {
+  local lifetime='8h' load_all=0 do_sync=1
+  local targets=()
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -t)
+        if [[ $# -lt 2 ]]; then
+          log_error 'Option -t requires a lifetime (e.g. 8h).'
+          return 2
+        fi
+        lifetime="$2"
+        shift 2
+        ;;
+      -a|--all)
+        load_all=1
+        shift
+        ;;
+      --no-sync)
+        do_sync=0
+        shift
+        ;;
+      -h|--help)
+        usage
+        return 0
+        ;;
+      --)
+        shift
+        targets+=("$@")
+        break
+        ;;
+      -*)
+        log_error "Unknown option: $1"
+        return 2
+        ;;
+      *)
+        targets+=("$1")
+        shift
+        ;;
+    esac
+  done
+
+  require_command bw jq ssh-agent ssh-add
+  ensure_ssh_agent
+
+  local bw_state
+  bw_state="$(bw status | jq -r '.status')"
+  if [[ "$bw_state" == unauthenticated ]]; then
+    log_info "Bitwarden is not logged in; running 'auth bw' first."
+    cmd_bw
+    bw_state="$(bw status | jq -r '.status')"
+  fi
+
+  trap cleanup EXIT INT TERM
+
+  if [[ -z "${BW_SESSION:-}" ]]; then
+    if [[ "$bw_state" == locked ]]; then
+      BW_SESSION="$(bw unlock --raw)"
+      export BW_SESSION
+      AUTH_BW_UNLOCKED=1
+    else
+      log_error 'Bitwarden is unlocked without BW_SESSION; run auth lock first.'
+      return 1
+    fi
+  fi
+
+  if [[ "$do_sync" -eq 1 ]]; then
+    bw sync >/dev/null
+  fi
+
+  local items_json item_count selected_ids id item_json
+  items_json="$(bw list items | jq '[.[] | select(.type == 5 and .sshKey != null)]')"
+  item_count="$(printf '%s' "$items_json" | jq 'length')"
+
+  if [[ "$item_count" -eq 0 ]]; then
+    log_error 'No SSH key items found in Bitwarden vault.'
+    return 1
+  fi
+
+  if [[ "$load_all" -eq 1 || ( "$item_count" -eq 1 && "${#targets[@]}" -eq 0 ) ]]; then
+    selected_ids="$(printf '%s' "$items_json" | jq -r '.[].id')"
+  elif [[ "${#targets[@]}" -gt 0 ]]; then
+    local query matched
+    selected_ids=''
+    for query in "${targets[@]}"; do
+      matched="$(printf '%s' "$items_json" | jq -r --arg q "$query" \
+        '.[] | select(.id == $q or .name == $q) | .id')"
+      if [[ -z "$matched" ]]; then
+        log_error "SSH key item not found: $query"
+        return 1
+      fi
+      selected_ids+="${matched}"$'\n'
+    done
+  elif command -v fzf >/dev/null 2>&1 && [[ -t 0 && -t 1 ]]; then
+    local fzf_list fzf_selected fzf_status=0
+    fzf_list="$(printf '%s' "$items_json" \
+      | jq -r '.[] | "\(.id)\t\(.name)\t\(.sshKey.keyFingerprint // "")"')"
+    fzf_selected="$(printf '%s\n' "$fzf_list" \
+      | fzf --multi --with-nth=2.. --delimiter=$'\t' --prompt='SSH key > ')" || fzf_status=$?
+    if [[ "$fzf_status" -eq 130 || "$fzf_status" -eq 1 || -z "$fzf_selected" ]]; then
+      log_info 'cancelled'
+      return 0
+    elif [[ "$fzf_status" -ne 0 ]]; then
+      return "$fzf_status"
+    fi
+    selected_ids="$(printf '%s\n' "$fzf_selected" | cut -f1)"
+  else
+    log_info 'Available SSH key items (pass name/ID or --all):'
+    printf '%s' "$items_json" | jq -r '.[] | "  \(.name) (\(.id))"' >&2
+    return 1
+  fi
+
+  while IFS= read -r id; do
+    [[ -n "$id" ]] || continue
+    item_json="$(printf '%s' "$items_json" | jq -c --arg id "$id" '.[] | select(.id == $id)')"
+    load_ssh_item "$item_json" "$lifetime"
+  done <<< "$selected_ids"
+}
+
+cmd_lock() {
+  local sock="${SSH_AUTH_SOCK:-$HOME/.ssh/agent.sock}"
+  if command -v ssh-add >/dev/null 2>&1; then
+    SSH_AUTH_SOCK="$sock" ssh-add -D >/dev/null 2>&1 || true
+  fi
+  if command -v bw >/dev/null 2>&1; then
+    bw lock >/dev/null 2>&1 || true
+  fi
+  log_info 'cleared SSH keys and locked Bitwarden.'
+}
+
+cmd_status() {
+  local sock="${SSH_AUTH_SOCK:-$HOME/.ssh/agent.sock}"
+  local ssh_status key_count
+  ssh_status="$(ssh_agent_state)"
+  case "$ssh_status" in
+    0)
+      key_count="$(SSH_AUTH_SOCK="$sock" ssh-add -l | wc -l | tr -d ' ')"
+      printf '%-10s ok (%s key(s) loaded)\n' 'ssh' "$key_count"
+      ;;
+    1) printf '%-10s no keys loaded (run: auth ssh)\n' 'ssh' ;;
+    *) printf '%-10s agent not running (run: auth ssh)\n' 'ssh' ;;
+  esac
+
+  if command -v bw >/dev/null 2>&1 && command -v jq >/dev/null 2>&1; then
+    local bw_json bw_state bw_email
+    bw_json="$(bw status 2>/dev/null || printf '{}')"
+    bw_state="$(printf '%s' "$bw_json" | jq -r '.status // "unknown"')"
+    bw_email="$(printf '%s' "$bw_json" | jq -r '.userEmail // empty')"
+    if [[ "$bw_state" == unauthenticated ]]; then
+      printf '%-10s not logged in (run: auth bw)\n' 'bitwarden'
+    elif [[ -n "$bw_email" ]]; then
+      printf '%-10s %s (%s)\n' 'bitwarden' "$bw_state" "$bw_email"
+    else
+      printf '%-10s %s\n' 'bitwarden' "$bw_state"
+    fi
+  fi
+
+  if command -v gh >/dev/null 2>&1; then
+    if gh auth status >/dev/null 2>&1; then
+      printf '%-10s ok\n' 'gh'
+    else
+      printf '%-10s not logged in (run: auth gh)\n' 'gh'
+    fi
+  fi
+
+  if command -v codex >/dev/null 2>&1; then
+    local codex_out
+    if codex_out="$(codex login status 2>&1)"; then
+      printf '%-10s ok (%s)\n' 'codex' "$(printf '%s' "$codex_out" | head -n 1)"
+    else
+      printf '%-10s not logged in (run: auth codex)\n' 'codex'
+    fi
+  fi
+
+  if command -v opencode >/dev/null 2>&1; then
+    local oc_out
+    oc_out="$(opencode auth list 2>&1 || true)"
+    if [[ -z "$oc_out" || "$oc_out" == *'No authenticated integrations'* ]]; then
+      printf '%-10s not logged in (run: auth opencode)\n' 'opencode'
+    else
+      printf '%-10s ok\n' 'opencode'
+    fi
+  fi
+}
+
+main() {
+  local subcommand="${1:-}"
+  if [[ $# -gt 0 ]]; then shift; fi
+
+  case "$subcommand" in
+    '')
+      if [[ "$(ssh_agent_state)" -ne 0 ]]; then
+        cmd_ssh
+      fi
+      cmd_status
+      ;;
+    status)
+      cmd_status
+      ;;
+    ssh)
+      cmd_ssh "$@"
+      ;;
+    lock)
+      cmd_lock
+      ;;
+    bw)
+      cmd_bw "$@"
+      ;;
+    gh)
+      require_command gh
+      gh auth login "$@"
+      ;;
+    codex)
+      require_command codex
+      codex login "$@"
+      ;;
+    opencode)
+      require_command opencode
+      opencode auth login "$@"
+      ;;
+    -h|--help|help)
+      usage
+      ;;
+    *)
+      log_error "Unknown command: $subcommand"
+      usage >&2
+      return 2
+      ;;
+  esac
+}
+
+main "$@"

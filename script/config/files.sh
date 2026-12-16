@@ -11,6 +11,7 @@ config_files() {
   "$operation" "$DOTFILES_ROOT/config/git/.gitconfig" "$HOME/.gitconfig"
   "$operation" "$DOTFILES_ROOT/config/ssh/config" "$HOME/.ssh/config"
   "$operation" "$DOTFILES_ROOT/config/ssh/config.d/00-base.conf" "$HOME/.ssh/config.d/00-base.conf"
+  "$operation" "$DOTFILES_ROOT/config/bin/auth" "$HOME/.local/bin/auth"
   "$operation" "$DOTFILES_ROOT/config/termlog/config.toml" "$HOME/.config/termlog/config.toml"
   "$operation" "$DOTFILES_ROOT/config/mise/config.toml" "$HOME/.config/mise/config.toml"
   config_agent_files "$operation"

@@ -12,6 +12,9 @@ main() {
       tools_preflight
       bash "$DOTFILES_ROOT/script/copy.sh"
       tools_install "$action"
+      if [[ "$action" == install ]]; then
+        bash "$DOTFILES_ROOT/script/local.sh"
+      fi
       ;;
     uninstall|remove)
       # Validate the entire batch before removing shell files that depend on it.

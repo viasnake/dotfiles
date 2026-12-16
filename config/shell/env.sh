@@ -10,6 +10,12 @@ done
 unset dotfiles_bin
 export PATH
 
+# Use a fixed per-user ssh-agent socket when the OS does not provide one.
+if [ -z "${SSH_AUTH_SOCK:-}" ]; then
+  SSH_AUTH_SOCK="$HOME/.ssh/agent.sock"
+  export SSH_AUTH_SOCK
+fi
+
 if [ -f "$HOME/.config/env.local" ]; then
   . "$HOME/.config/env.local"
 fi
