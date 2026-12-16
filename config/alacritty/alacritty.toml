@@ -5,8 +5,8 @@ import = ["rose-pine.toml"]
 [font.normal]
 family = "Firge35Nerd Console"
 
-# Load the login environment before recording the interactive Fish session.
+# Load the login environment before recording the interactive zsh session.
 # Bash expands HOME; no machine-specific configuration generation is needed.
 [terminal.shell]
 program = "/bin/bash"
-args = ["-lc", 'exec "$HOME/.local/bin/termlog" run -- fish']
+args = ["-lc", 'exec "$HOME/.local/bin/termlog" run -- zsh']

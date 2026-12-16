@@ -7,21 +7,29 @@ case $- in
   *) return ;;
 esac
 
-# Only hand a human-operated terminal to Fish, never a command passed with -c.
-if [[ -t 0 && -t 1 && -z ${BASH_EXECUTION_STRING+x} && ${DOTFILES_NO_FISH:-0} != 1 ]] \
-  && command -v fish >/dev/null 2>&1; then
-  dotfiles_fish=(fish)
+if [[ ${DOTFILES_DEFER_BASHRC:-0} == 1 ]]; then
+  return
+fi
+
+# Only hand a human-operated terminal to zsh, never a command passed with -c.
+if [[ -t 0 && -t 1 && -z ${BASH_EXECUTION_STRING+x} && ${DOTFILES_NO_ZSH:-0} != 1 ]] \
+  && command -v zsh >/dev/null 2>&1; then
+  dotfiles_zsh=(zsh)
   if shopt -q login_shell; then
-    dotfiles_fish+=(--login)
+    dotfiles_zsh+=(-l)
   fi
   if [[ ${DOTFILES_NO_TERMLOG:-0} != 1 && -x "$HOME/.local/bin/termlog" ]]; then
     if [[ ${TERMLOG_ACTIVE:-0} != 1 ]]; then
-      printf 'dotfiles: termlog is recording this terminal (screen output is saved).\n' >&2
+      if [[ -t 2 && -z ${NO_COLOR+x} ]]; then
+        printf '\033[1;31m[REC]\033[0m \033[2mrecording this terminal (screen output is saved)\033[0m\n' >&2
+      else
+        printf '[REC] recording this terminal (screen output is saved)\n' >&2
+      fi
     fi
     # termlog validates and reuses an inherited recorder instead of nesting one.
-    exec "$HOME/.local/bin/termlog" run -- "${dotfiles_fish[@]}"
+    exec "$HOME/.local/bin/termlog" run -- "${dotfiles_zsh[@]}"
   fi
-  exec "${dotfiles_fish[@]}"
+  exec "${dotfiles_zsh[@]}"
 fi
 
 HISTCONTROL=ignoreboth
@@ -46,5 +54,6 @@ if ! shopt -oq posix; then
 fi
 
 if command -v mise >/dev/null 2>&1; then
-  eval "$(mise activate bash)"
+  dotfiles_init="$(mise activate bash)" && eval "$dotfiles_init"
+  unset dotfiles_init
 fi

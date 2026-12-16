@@ -10,7 +10,7 @@ tools_preflight() {
   require_terminal "Tool installation and verification"
   require_command curl git cc
   platform_load
-  packages_require_installer_for fish
+  packages_require_installer_for zsh
 }
 
 tools_install_mise() {
@@ -79,12 +79,23 @@ tools_install_pi() {
   fi
 }
 
-tools_install_fisher() {
-  if ! fish -c 'functions -q fisher'; then
-    curl -fsSL https://raw.githubusercontent.com/jorgebucaran/fisher/main/functions/fisher.fish \
-      | fish -c 'source; fisher install jorgebucaran/fisher'
+tools_install_pure() {
+  local action="${1:-install}" pure_dir="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/pure"
+  if [[ -d "$pure_dir/.git" ]]; then
+    if [[ "$action" != install ]]; then
+      git -C "$pure_dir" pull --ff-only
+    fi
+  elif [[ -e "$pure_dir" || -L "$pure_dir" ]]; then
+    log_error "Pure install path exists but is not a Git repository: $pure_dir"
+    return 1
+  else
+    mkdir -p "$(dirname "$pure_dir")"
+    git clone --depth 1 "$PURE_REPOSITORY" "$pure_dir"
   fi
-  fish -c 'fisher update'
+  if [[ ! -f "$pure_dir/prompt_pure_setup" || ! -f "$pure_dir/async" ]]; then
+    log_error "Pure installation failed: prompt files were not found in $pure_dir."
+    return 1
+  fi
 }
 
 tools_install_termlog() {
@@ -102,11 +113,11 @@ tools_verify_termlog() {
 # Entry points run tools_preflight before making any configuration changes.
 tools_install() {
   local action="${1:-install}"
-  packages_ensure_command fish fish
+  packages_ensure_command zsh zsh
   tools_install_mise "$action"
   tools_install_codex "$action"
   tools_install_pi "$action"
-  tools_install_fisher
+  tools_install_pure "$action"
   tools_install_termlog
   tools_verify_termlog "$HOME/.local/bin/termlog"
 
