@@ -91,7 +91,7 @@ A system that cannot be observed cannot be operated.
   - failure modes
   - constraints and invariants
 - Include minimal usage examples only when they prevent misuse.
-- Prefer linking to ADRs or design documents for non-trivial decisions.
+- Prefer linking to design documents for non-trivial decisions.
 
 ## Tests
 

@@ -59,26 +59,6 @@ tools_install_codex() {
   fi
 }
 
-tools_install_pi() {
-  local action="${1:-install}"
-  # Run npm through mise so fresh installations do not depend on shell activation.
-  if ! mise exec -- npm --version >/dev/null 2>&1; then
-    log_error 'mise-managed npm is required to install Pi.'
-    return 1
-  fi
-
-  # Verify the package itself rather than trusting any command named pi on PATH.
-  if [[ "$action" == install ]] && mise exec -- npm list --global --depth=0 @mariozechner/pi-coding-agent >/dev/null 2>&1; then
-    return
-  fi
-
-  mise exec -- npm install --global @mariozechner/pi-coding-agent
-  if ! mise exec -- npm list --global --depth=0 @mariozechner/pi-coding-agent >/dev/null 2>&1; then
-    log_error 'Pi package verification failed.'
-    return 1
-  fi
-}
-
 tools_install_pure() {
   local action="${1:-install}" pure_dir="${XDG_DATA_HOME:-$HOME/.local/share}/zsh/pure"
   if [[ -d "$pure_dir/.git" ]]; then
@@ -116,7 +96,6 @@ tools_install() {
   packages_ensure_command zsh zsh
   tools_install_mise "$action"
   tools_install_codex "$action"
-  tools_install_pi "$action"
   tools_install_pure "$action"
   tools_install_termlog
   tools_verify_termlog "$HOME/.local/bin/termlog"
