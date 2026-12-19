@@ -96,8 +96,13 @@ load_ssh_item() {
   fi
 
   # Feed via stdin so the private key never touches disk or terminal output.
-  printf '%s\n' "$private_key" | ssh-add -t "$lifetime" -
-  log_info "loaded SSH key: $name (lifetime: $lifetime)"
+  if [[ -n "$lifetime" ]]; then
+    printf '%s\n' "$private_key" | ssh-add -t "$lifetime" -
+    log_info "loaded SSH key: $name (lifetime: $lifetime)"
+  else
+    printf '%s\n' "$private_key" | ssh-add -
+    log_info "loaded SSH key: $name"
+  fi
 
   if [[ -n "$public_key" ]]; then
     pub_name="$(sanitize_filename "$name")"
@@ -123,7 +128,7 @@ cmd_bw() {
 }
 
 cmd_ssh() {
-  local lifetime='8h' load_all=0 do_sync=1
+  local lifetime='' load_all=0 do_sync=1
   local targets=()
 
   while [[ $# -gt 0 ]]; do
