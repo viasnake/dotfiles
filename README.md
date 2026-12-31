@@ -54,7 +54,7 @@ From the repository in an interactive terminal:
 - Interactive Bash sessions hand off to `zsh`; non-interactive and `-c` commands keep their original shell. To stay in Bash, run `DOTFILES_NO_ZSH=1 bash`.
 - Interactive sessions and Alacritty record screen output via `termlog` (run `termlog status` to check; view logs from another session to avoid re-recording them).
 - To disable recording for shell sessions, add `export DOTFILES_NO_TERMLOG=1` to `~/.config/env.local`. For Alacritty, set `[terminal.shell]` `args = ["-lc", "exec env DOTFILES_NO_TERMLOG=1 zsh"]`.
-- Run `auth` to load SSH keys from Bitwarden into `ssh-agent` (syncing `~/.ssh/*.pub` for `IdentitiesOnly yes`) and view login status (`auth --help` for subcommands).
+- Run `auth ssh` to load SSH keys from Bitwarden into `ssh-agent`; `auth` shows login status. SSH tries agent keys by default. For hosts that require a specific key, set `IdentityFile` and `IdentitiesOnly yes` in `~/.ssh/config.local`.
 
 ## AI agents
 
